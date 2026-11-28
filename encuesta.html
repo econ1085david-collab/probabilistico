@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Encuesta anónima – IA en Finanzas</title>
+<style>
+  :root{--azul:#0b3d91;--verde:#1f9d8b;--borde:#d6dbe6;--fondo:#f4f6fa}
+  *{box-sizing:border-box} body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--fondo);color:#1d2433}
+  header{background:var(--azul);color:#fff;padding:20px 24px} header h1{margin:0;font-size:1.4rem} header p{margin:6px 0 0;opacity:.85}
+  main{max-width:900px;margin:22px auto;padding:0 16px;display:grid;gap:18px}
+  .card{background:#fff;border:1px solid var(--borde);border-radius:10px;padding:20px}
+  h2{margin:0 0 12px;font-size:1.05rem;color:var(--azul)}
+  label.q{display:block;font-weight:600;margin:16px 0 8px}
+  .opc label{display:block;margin:5px 0;cursor:pointer}
+  select,textarea{width:100%;padding:8px;border:1px solid var(--borde);border-radius:6px;font-size:.95rem}
+  .escala{display:flex;gap:8px} .escala label{flex:1;text-align:center;border:1px solid var(--borde);border-radius:6px;padding:8px;cursor:pointer}
+  .escala input{display:block;margin:0 auto 4px}
+  button{margin-top:18px;background:var(--azul);color:#fff;border:0;padding:11px 20px;border-radius:6px;font-size:1rem;cursor:pointer}
+  button:disabled{opacity:.6}
+  #msg{margin-top:12px;font-weight:600}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .kpi{background:var(--fondo);border-radius:8px;padding:12px;text-align:center} .kpi b{display:block;font-size:1.6rem;color:var(--azul)}
+  .barra{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:.9rem} .barra span:first-child{width:170px}
+  .barra div{height:16px;background:var(--verde);border-radius:4px;min-width:2px}
+  .nota{font-size:.8rem;color:#5a6478}
+</style>
+</head>
+<body>
+<header>
+  <h1>Encuesta anónima · Inteligencia Artificial en Finanzas</h1>
+  <p>3 preguntas · Las respuestas se guardan en tiempo real en Supabase</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Responde la encuesta</h2>
+    <form id="form">
+      <label class="q">1. ¿Con qué frecuencia usas IA en tu trabajo o estudios?</label>
+      <div class="opc">
+        <label><input type="radio" name="uso_ia" value="Diariamente" required> Diariamente</label>
+        <label><input type="radio" name="uso_ia" value="Semanalmente"> Semanalmente</label>
+        <label><input type="radio" name="uso_ia" value="Ocasionalmente"> Ocasionalmente</label>
+        <label><input type="radio" name="uso_ia" value="Nunca"> Nunca</label>
+      </div>
+      <label class="q" for="herramienta">2. ¿Qué herramienta te parece más útil para el análisis financiero?</label>
+      <select id="herramienta" name="herramienta" required>
+        <option value="">Selecciona…</option>
+        <option>Python (VS Code)</option><option>Power BI</option><option>Excel</option>
+        <option>GitHub Pages (HTML)</option><option>Supabase</option><option>Asistentes de IA</option>
+      </select>
+      <label class="q">3. Del 1 al 5, ¿qué tan útil te resultó la clase de hoy?</label>
+      <div class="escala">
+        <label><input type="radio" name="utilidad" value="1" required>1</label>
+        <label><input type="radio" name="utilidad" value="2">2</label>
+        <label><input type="radio" name="utilidad" value="3">3</label>
+        <label><input type="radio" name="utilidad" value="4">4</label>
+        <label><input type="radio" name="utilidad" value="5">5</label>
+      </div>
+      <label class="q" for="comentario">Comentario (opcional)</label>
+      <textarea id="comentario" name="comentario" rows="2" maxlength="300"></textarea>
+      <button id="enviar" type="submit">Enviar respuesta</button>
+      <div id="msg"></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Resultados en tiempo real</h2>
+    <div class="kpis">
+      <div class="kpi"><b id="kTotal">–</b>respuestas</div>
+      <div class="kpi"><b id="kProm">–</b>utilidad promedio (1-5)</div>
+      <div class="kpi"><b id="kTop">–</b>herramienta más elegida</div>
+    </div>
+    <h2 style="margin-top:18px">Frecuencia de uso de IA</h2><div id="gUso"></div>
+    <h2 style="margin-top:18px">Herramienta más útil</h2><div id="gHer"></div>
+    <p class="nota">Encuesta anónima: no se guarda nombre ni correo. Se actualiza cada 10 segundos.</p>
+  </section>
+</main>
+<script>
+const SUPABASE_URL = "https://aqltonwohluqdmdhxmim.supabase.co";
+const SUPABASE_KEY = "sb_publishable_8M8KGNLBdbdqMtA8IZzrHA_1qaUDxvX"; // clave publicable (pensada para el navegador, protegida con RLS)
+const TABLA = SUPABASE_URL + "/rest/v1/github_survey_responses";
+const H = { apikey: SUPABASE_KEY, Authorization: "Bearer " + SUPABASE_KEY, "Content-Type": "application/json" };
+
+document.getElementById("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = new FormData(e.target), btn = document.getElementById("enviar"), msg = document.getElementById("msg");
+  btn.disabled = true; msg.textContent = "Enviando…"; msg.style.color = "#5a6478";
+  try {
+    const r = await fetch(TABLA, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify({
+      uso_ia: f.get("uso_ia"), herramienta: f.get("herramienta"), utilidad: +f.get("utilidad"), comentario: f.get("comentario") || null }) });
+    if (!r.ok) throw new Error(await r.text());
+    msg.textContent = "¡Gracias! Tu respuesta se guardó."; msg.style.color = "#1f9d8b"; e.target.reset(); cargar();
+  } catch (err) { msg.textContent = "No se pudo guardar: " + err.message; msg.style.color = "#c0392b"; }
+  btn.disabled = false;
+});
+
+function barras(el, conteo) {
+  const max = Math.max(1, ...Object.values(conteo));
+  el.innerHTML = Object.entries(conteo).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<div class="barra"><span>${k}</span><div style="width:${v / max * 60}%"></div><span>${v}</span></div>`).join("") || "<p class='nota'>Aún no hay respuestas.</p>";
+}
+async function cargar() {
+  try {
+    const r = await fetch(TABLA + "?select=uso_ia,herramienta,utilidad", { headers: H });
+    const d = await r.json(); if (!Array.isArray(d)) return;
+    const cuenta = k => d.reduce((a, x) => (a[x[k]] = (a[x[k]] || 0) + 1, a), {});
+    const her = cuenta("herramienta");
+    document.getElementById("kTotal").textContent = d.length;
+    document.getElementById("kProm").textContent = d.length ? (d.reduce((a, x) => a + x.utilidad, 0) / d.length).toFixed(1) : "–";
+    document.getElementById("kTop").textContent = d.length ? Object.entries(her).sort((a, b) => b[1] - a[1])[0][0] : "–";
+    barras(document.getElementById("gUso"), cuenta("uso_ia"));
+    barras(document.getElementById("gHer"), her);
+  } catch (e) {}
+}
+cargar(); setInterval(cargar, 10000);
+</script>
+</body>
+</html>
