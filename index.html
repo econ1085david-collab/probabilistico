@@ -56,6 +56,8 @@
     <input id="parch" type="number" min="0" max="6" value="0">
     <label for="tarifa">Tarifa pagada (GBP)</label>
     <input id="tarifa" type="number" min="0" step="0.5" value="15">
+    <label for="puerto">Puerto de embarque</label>
+    <select id="puerto"><option value="S" selected>Southampton</option><option value="C">Cherbourg</option><option value="Q">Queenstown</option></select>
     <button id="calcular" disabled>Calcular probabilidad</button>
   </section>
 
@@ -74,13 +76,13 @@
       <tbody></tbody>
     </table>
     <p id="ajuste" class="nota"></p>
-    <p class="nota">Variables: constante, 2da clase, 3ra clase (base: 1ra), hombre (base: mujer), edad (faltantes imputados con la mediana), SibSp, Parch y tarifa. Estimación por Newton-Raphson.</p>
+    <p class="nota">Variables: constante, 2da clase, 3ra clase (base: 1ra), hombre (base: mujer), edad (faltantes imputados con la mediana), hermanos/cónyuges, padres/hijos, tarifa y puerto de embarque (base: Southampton). Estimación por Newton-Raphson.</p>
   </section>
 </main>
 
 <script>
 const URL_DATOS = "https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv";
-const NOMBRES = ["Constante","2da clase","3ra clase","Hombre","Edad","SibSp","Parch","Tarifa"];
+const NOMBRES = ["Constante","2da clase","3ra clase","Hombre","Edad","Hermanos/cónyuges","Padres/hijos","Tarifa","Cherbourg","Queenstown"];
 let beta = null, medianaEdad = 28;
 
 // ---------- Utilidades estadísticas ----------
@@ -106,8 +108,8 @@ function parseCSV(txt){ const filas=[]; let fila=[], campo="", q=false;
   if(campo||fila.length){ fila.push(campo); filas.push(fila); }
   return filas; }
 
-function fila2x(clase, sexo, edad, sibsp, parch, tarifa){
-  return [1, clase===2?1:0, clase===3?1:0, sexo==="male"?1:0, edad, sibsp, parch, tarifa]; }
+function fila2x(clase, sexo, edad, sibsp, parch, tarifa, puerto){
+  return [1, clase===2?1:0, clase===3?1:0, sexo==="male"?1:0, edad, sibsp, parch, tarifa, puerto==="C"?1:0, puerto==="Q"?1:0]; }
 
 // ---------- Estimación Probit (Newton-Raphson) ----------
 function estimarProbit(X, y){
@@ -137,7 +139,7 @@ async function iniciar(){
     medianaEdad=edades[Math.floor(edades.length/2)];
     const X=[], y=[];
     datos.forEach(f=>{ const edad=f[idx("Age")]===""?medianaEdad:+f[idx("Age")];
-      X.push(fila2x(+f[idx("Pclass")], f[idx("Sex")], edad, +f[idx("SibSp")], +f[idx("Parch")], +f[idx("Fare")]));
+      X.push(fila2x(+f[idx("Pclass")], f[idx("Sex")], edad, +f[idx("SibSp")], +f[idx("Parch")], +f[idx("Fare")], f[idx("Embarked")]||"S"));
       y.push(+f[idx("Survived")]); });
 
     const res=estimarProbit(X,y); beta=res.b;
@@ -146,14 +148,16 @@ async function iniciar(){
     // efectos marginales medios
     const ame=new Array(beta.length).fill(0);
     X.forEach(x=>{ const d=phi(x.reduce((s,v,j)=>s+v*beta[j],0)); beta.forEach((bj,j)=>ame[j]+=d*bj/X.length); });
-    let aciertos=0; X.forEach((x,i)=>{ const p=Phi(x.reduce((s,v,j)=>s+v*beta[j],0)); if((p>=0.5?1:0)===y[i]) aciertos++; });
+    let aciertos=0, vp=0, vn=0, fp=0, fn=0, brier=0; X.forEach((x,i)=>{ const p=Phi(x.reduce((s,v,j)=>s+v*beta[j],0)); const yh=p>=0.5?1:0; brier+=(p-y[i])**2/y.length;
+      if(yh===y[i]) aciertos++; if(yh&&y[i]) vp++; else if(!yh&&!y[i]) vn++; else if(yh) fp++; else fn++; });
+    const aic=-2*res.ll+2*beta.length;
 
     document.querySelector("#tabla tbody").innerHTML=beta.map((bj,j)=>{
       const z=bj/res.se[j], p=2*(1-Phi(Math.abs(z)));
       const est=p<0.01?"***":p<0.05?"**":p<0.1?"*":"";
       return `<tr><td>${NOMBRES[j]}</td><td>${bj.toFixed(4)}${est}</td><td>${res.se[j].toFixed(4)}</td><td>${z.toFixed(2)}</td><td>${p<0.0001?"<0.0001":p.toFixed(4)}</td><td>${j===0?"–":(ame[j]*100).toFixed(2)+" pp"}</td></tr>`; }).join("");
     document.getElementById("ajuste").textContent=
-      `Observaciones: ${y.length} | Log-verosimilitud: ${res.ll.toFixed(2)} | Pseudo-R² de McFadden: ${(1-res.ll/ll0).toFixed(4)} | Clasificación correcta (umbral 0.5): ${(aciertos/y.length*100).toFixed(1)}% | *** p<0.01, ** p<0.05, * p<0.1`;
+      `Observaciones: ${y.length} | Log-verosimilitud: ${res.ll.toFixed(2)} | Pseudo-R² de McFadden: ${(1-res.ll/ll0).toFixed(4)} | AIC: ${aic.toFixed(2)} | Brier: ${brier.toFixed(4)} | Clasificación correcta (umbral 0.5): ${(aciertos/y.length*100).toFixed(1)}% | Matriz de confusión: VP=${vp}, VN=${vn}, FP=${fp}, FN=${fn} | Sensibilidad: ${(vp/(vp+fn)*100).toFixed(1)}% | Especificidad: ${(vn/(vn+fp)*100).toFixed(1)}% | *** p<0.01, ** p<0.05, * p<0.1`;
     document.getElementById("estado").textContent=`Datos cargados: ${y.length} pasajeros, tasa de supervivencia observada ${(ybar*100).toFixed(1)}%. Modelo estimado.`;
     const btn=document.getElementById("calcular"); btn.disabled=false; calcular();
   }catch(e){ document.getElementById("estado").textContent="No se pudieron cargar los datos: "+e.message; }
@@ -162,7 +166,7 @@ async function iniciar(){
 function calcular(){
   if(!beta) return;
   const v=id=>document.getElementById(id).value;
-  const x=fila2x(+v("clase"), v("sexo"), +v("edad")||medianaEdad, +v("sibsp"), +v("parch"), +v("tarifa"));
+  const x=fila2x(+v("clase"), v("sexo"), +v("edad")||medianaEdad, +v("sibsp"), +v("parch"), +v("tarifa"), v("puerto"));
   const p=Phi(x.reduce((s,xi,j)=>s+xi*beta[j],0));
   document.getElementById("prob").textContent=(p*100).toFixed(1)+" %";
   document.getElementById("barra").style.width=(p*100)+"%";
