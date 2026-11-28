@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador de Supervivencia del Titanic – Modelo Probit</title>
+<style>
+  :root { --azul:#0b3d91; --gris:#f4f6fa; --borde:#d6dbe6; }
+  * { box-sizing:border-box; }
+  body { font-family: Segoe UI, Arial, sans-serif; margin:0; background:var(--gris); color:#1d2433; }
+  header { background:var(--azul); color:#fff; padding:20px 28px; }
+  header h1 { margin:0; font-size:1.5rem; }
+  header p { margin:6px 0 0; opacity:.85; }
+  main { max-width:1100px; margin:24px auto; padding:0 16px; display:grid; gap:20px; grid-template-columns: 1fr 1fr; }
+  .card { background:#fff; border:1px solid var(--borde); border-radius:10px; padding:20px; }
+  .full { grid-column: 1 / -1; }
+  h2 { margin-top:0; font-size:1.1rem; color:var(--azul); }
+  label { display:block; margin:12px 0 4px; font-weight:600; font-size:.9rem; }
+  select, input { width:100%; padding:8px; border:1px solid var(--borde); border-radius:6px; font-size:.95rem; }
+  button { margin-top:16px; background:var(--azul); color:#fff; border:0; padding:10px 18px; border-radius:6px; font-size:1rem; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; font-size:.9rem; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--borde); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  .prob { font-size:2.6rem; font-weight:700; color:var(--azul); margin:8px 0; }
+  .barra { height:18px; background:#e5e9f2; border-radius:9px; overflow:hidden; }
+  .barra div { height:100%; background:linear-gradient(90deg,#c0392b,#f1c40f,#27ae60); width:0; transition:width .4s; }
+  .nota { font-size:.85rem; color:#5a6478; }
+  #estado { font-weight:600; }
+  @media (max-width:800px){ main{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador de Supervivencia del Titanic</h1>
+  <p>Modelo Probit estimado por máxima verosimilitud con datos públicos de GitHub</p>
+</header>
+
+<main>
+  <section class="card full">
+    <h2>1. Datos</h2>
+    <p>Fuente: <a href="https://github.com/datasciencedojo/datasets/blob/master/titanic.csv" target="_blank">datasciencedojo/datasets – titanic.csv</a> (891 pasajeros).</p>
+    <p id="estado">Cargando datos…</p>
+  </section>
+
+  <section class="card">
+    <h2>2. Simulador</h2>
+    <label for="clase">Clase del pasaje</label>
+    <select id="clase"><option value="1">1ra clase</option><option value="2">2da clase</option><option value="3" selected>3ra clase</option></select>
+    <label for="sexo">Sexo</label>
+    <select id="sexo"><option value="female">Mujer</option><option value="male" selected>Hombre</option></select>
+    <label for="edad">Edad (años)</label>
+    <input id="edad" type="number" min="0" max="90" value="30">
+    <label for="sibsp">Hermanos / cónyuge a bordo</label>
+    <input id="sibsp" type="number" min="0" max="8" value="0">
+    <label for="parch">Padres / hijos a bordo</label>
+    <input id="parch" type="number" min="0" max="6" value="0">
+    <label for="tarifa">Tarifa pagada (GBP)</label>
+    <input id="tarifa" type="number" min="0" step="0.5" value="15">
+    <button id="calcular" disabled>Calcular probabilidad</button>
+  </section>
+
+  <section class="card">
+    <h2>3. Resultado</h2>
+    <p class="nota">P(Sobrevive = 1 | X) = Φ(Xβ)</p>
+    <div class="prob" id="prob">–</div>
+    <div class="barra"><div id="barra"></div></div>
+    <p id="interpretacion" class="nota"></p>
+  </section>
+
+  <section class="card full">
+    <h2>4. Coeficientes del modelo Probit</h2>
+    <table id="tabla">
+      <thead><tr><th>Variable</th><th>Coeficiente β</th><th>Error est.</th><th>z</th><th>p-valor</th><th>Efecto marginal medio</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="ajuste" class="nota"></p>
+    <p class="nota">Variables: constante, 2da clase, 3ra clase (base: 1ra), hombre (base: mujer), edad (faltantes imputados con la mediana), SibSp, Parch y tarifa. Estimación por Newton-Raphson.</p>
+  </section>
+</main>
+
+<script>
+const URL_DATOS = "https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv";
+const NOMBRES = ["Constante","2da clase","3ra clase","Hombre","Edad","SibSp","Parch","Tarifa"];
+let beta = null, medianaEdad = 28;
+
+// ---------- Utilidades estadísticas ----------
+function erf(x){ const s=Math.sign(x); x=Math.abs(x);
+  const a1=0.254829592,a2=-0.284496736,a3=1.421413741,a4=-1.453152027,a5=1.061405429,p=0.3275911;
+  const t=1/(1+p*x); return s*(1-(((((a5*t+a4)*t)+a3)*t+a2)*t+a1)*t*Math.exp(-x*x)); }
+const Phi = z => 0.5*(1+erf(z/Math.SQRT2));
+const phi = z => Math.exp(-0.5*z*z)/Math.sqrt(2*Math.PI);
+
+function invertir(M){ const n=M.length, A=M.map((r,i)=>[...r,...Array.from({length:n},(_,j)=>i===j?1:0)]);
+  for(let i=0;i<n;i++){ let p=i; for(let k=i+1;k<n;k++) if(Math.abs(A[k][i])>Math.abs(A[p][i])) p=k;
+    [A[i],A[p]]=[A[p],A[i]]; const d=A[i][i]; for(let j=0;j<2*n;j++) A[i][j]/=d;
+    for(let k=0;k<n;k++) if(k!==i){ const f=A[k][i]; for(let j=0;j<2*n;j++) A[k][j]-=f*A[i][j]; } }
+  return A.map(r=>r.slice(n)); }
+
+// ---------- Lectura CSV (maneja comillas) ----------
+function parseCSV(txt){ const filas=[]; let fila=[], campo="", q=false;
+  for(let i=0;i<txt.length;i++){ const c=txt[i];
+    if(q){ if(c==='"'){ if(txt[i+1]==='"'){campo+='"';i++;} else q=false; } else campo+=c; }
+    else if(c==='"') q=true; else if(c===','){ fila.push(campo); campo=""; }
+    else if(c==='\n'){ fila.push(campo); filas.push(fila); fila=[]; campo=""; }
+    else if(c!=='\r') campo+=c; }
+  if(campo||fila.length){ fila.push(campo); filas.push(fila); }
+  return filas; }
+
+function fila2x(clase, sexo, edad, sibsp, parch, tarifa){
+  return [1, clase===2?1:0, clase===3?1:0, sexo==="male"?1:0, edad, sibsp, parch, tarifa]; }
+
+// ---------- Estimación Probit (Newton-Raphson) ----------
+function estimarProbit(X, y){
+  const k=X[0].length; let b=new Array(k).fill(0), H, ll=0;
+  for(let it=0; it<100; it++){
+    const g=new Array(k).fill(0); H=Array.from({length:k},()=>new Array(k).fill(0)); ll=0;
+    for(let i=0;i<X.length;i++){
+      const xb=X[i].reduce((s,v,j)=>s+v*b[j],0);
+      const q=2*y[i]-1, z=q*xb, F=Math.max(Phi(z),1e-12), lam=q*phi(z)/F;
+      ll+=Math.log(F);
+      const w=lam*(lam+xb);
+      for(let a=0;a<k;a++){ g[a]+=lam*X[i][a]; for(let c=0;c<k;c++) H[a][c]-=w*X[i][a]*X[i][c]; } }
+    const Hinv=invertir(H); const paso=Hinv.map(r=>r.reduce((s,v,j)=>s+v*g[j],0));
+    b=b.map((v,j)=>v-paso[j]);
+    if(Math.max(...paso.map(Math.abs))<1e-9) break; }
+  const cov=invertir(H).map(r=>r.map(v=>-v));
+  return { b, se: cov.map((r,i)=>Math.sqrt(r[i])), ll }; }
+
+// ---------- Flujo principal ----------
+async function iniciar(){
+  try{
+    const txt=await (await fetch(URL_DATOS)).text();
+    const filas=parseCSV(txt.trim()); const cab=filas[0];
+    const idx=n=>cab.indexOf(n);
+    const datos=filas.slice(1).filter(f=>f.length===cab.length);
+    const edades=datos.map(f=>f[idx("Age")]).filter(v=>v!=="").map(Number).sort((a,b)=>a-b);
+    medianaEdad=edades[Math.floor(edades.length/2)];
+    const X=[], y=[];
+    datos.forEach(f=>{ const edad=f[idx("Age")]===""?medianaEdad:+f[idx("Age")];
+      X.push(fila2x(+f[idx("Pclass")], f[idx("Sex")], edad, +f[idx("SibSp")], +f[idx("Parch")], +f[idx("Fare")]));
+      y.push(+f[idx("Survived")]); });
+
+    const res=estimarProbit(X,y); beta=res.b;
+    const ybar=y.reduce((a,b)=>a+b,0)/y.length;
+    const ll0=y.length*(ybar*Math.log(ybar)+(1-ybar)*Math.log(1-ybar));
+    // efectos marginales medios
+    const ame=new Array(beta.length).fill(0);
+    X.forEach(x=>{ const d=phi(x.reduce((s,v,j)=>s+v*beta[j],0)); beta.forEach((bj,j)=>ame[j]+=d*bj/X.length); });
+    let aciertos=0; X.forEach((x,i)=>{ const p=Phi(x.reduce((s,v,j)=>s+v*beta[j],0)); if((p>=0.5?1:0)===y[i]) aciertos++; });
+
+    document.querySelector("#tabla tbody").innerHTML=beta.map((bj,j)=>{
+      const z=bj/res.se[j], p=2*(1-Phi(Math.abs(z)));
+      const est=p<0.01?"***":p<0.05?"**":p<0.1?"*":"";
+      return `<tr><td>${NOMBRES[j]}</td><td>${bj.toFixed(4)}${est}</td><td>${res.se[j].toFixed(4)}</td><td>${z.toFixed(2)}</td><td>${p<0.0001?"<0.0001":p.toFixed(4)}</td><td>${j===0?"–":(ame[j]*100).toFixed(2)+" pp"}</td></tr>`; }).join("");
+    document.getElementById("ajuste").textContent=
+      `Observaciones: ${y.length} | Log-verosimilitud: ${res.ll.toFixed(2)} | Pseudo-R² de McFadden: ${(1-res.ll/ll0).toFixed(4)} | Clasificación correcta (umbral 0.5): ${(aciertos/y.length*100).toFixed(1)}% | *** p<0.01, ** p<0.05, * p<0.1`;
+    document.getElementById("estado").textContent=`Datos cargados: ${y.length} pasajeros, tasa de supervivencia observada ${(ybar*100).toFixed(1)}%. Modelo estimado.`;
+    const btn=document.getElementById("calcular"); btn.disabled=false; calcular();
+  }catch(e){ document.getElementById("estado").textContent="No se pudieron cargar los datos: "+e.message; }
+}
+
+function calcular(){
+  if(!beta) return;
+  const v=id=>document.getElementById(id).value;
+  const x=fila2x(+v("clase"), v("sexo"), +v("edad")||medianaEdad, +v("sibsp"), +v("parch"), +v("tarifa"));
+  const p=Phi(x.reduce((s,xi,j)=>s+xi*beta[j],0));
+  document.getElementById("prob").textContent=(p*100).toFixed(1)+" %";
+  document.getElementById("barra").style.width=(p*100)+"%";
+  document.getElementById("interpretacion").textContent = p>=0.5
+    ? "El modelo predice que este pasajero SOBREVIVE (probabilidad ≥ 50%)."
+    : "El modelo predice que este pasajero NO sobrevive (probabilidad < 50%).";
+}
+
+document.getElementById("calcular").addEventListener("click", calcular);
+document.querySelectorAll("select,input").forEach(el=>el.addEventListener("change", calcular));
+iniciar();
+</script>
+</body>
+</html>
